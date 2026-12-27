@@ -4,7 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
-<title>Merry Christmas · 3D 交互粒子圣诞树</title>
+<title>Merry Christmas · 给你做了一棵圣诞树</title>
+<meta name="description" content="照片都挂在上面了，点开就能看。点照片放大，右下角点播放还有歌，还能用手势旋转。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Merry Christmas · 给你做了一棵圣诞树">
+<meta property="og:description" content="照片都挂在上面了，点开就能看。点照片放大，右下角点播放还有歌，还能用手势旋转。">
+<meta property="og:url" content="https://kewen08.github.io/christmas-tree/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><text y='54' font-size='54'>🎄</text></svg>">
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -154,13 +161,26 @@
     .music-panel { right: 10px; bottom: 52px; }
     #share-panel { left: 10px; right: auto; }
   }
+  #loading-overlay {
+    position: fixed; inset: 0; z-index: 60;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background: radial-gradient(ellipse at 50% 35%, #12233f 0%, #04060f 75%);
+    color: #ffe2a0; font-size: 17px; letter-spacing: 0.06em;
+    transition: opacity 0.6s ease;
+  }
+  #loading-overlay[hidden] { display: none; }
+  #loading-overlay.done { opacity: 0; pointer-events: none; }
+  #loading-overlay .tree-emoji { font-size: 64px; animation: treePulse 1.6s ease-in-out infinite; }
+  @keyframes treePulse { 0%,100% { transform: scale(1); opacity: .85; } 50% { transform: scale(1.12); opacity: 1; } }
 </style>
 
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
 </head>
 <body>
+<script id="embedded-early">document.body.classList.add('view-mode');var o=document.getElementById('loading-overlay');if(o)o.hidden=false;</script>
+<div id="loading-overlay" hidden>
+  <div class="tree-emoji">🎄</div>
+  <div>正在为你挂照片、准备音乐…</div>
+</div>
 <canvas id="scene"></canvas>
 <div id="hand-cursor"></div>
 
@@ -1266,6 +1286,43 @@ function onHandResults(res) {
 }
 
 let camHelper = null, camRunning = false;
+let mpBase = null;
+
+function loadScriptOnce(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("load failed: " + src));
+    document.head.appendChild(s);
+  });
+}
+
+async function loadMediaPipe() {
+  if (typeof Hands !== "undefined" && typeof Camera !== "undefined" && mpBase) return mpBase;
+  const sets = [
+    { base: "mediapipe/", files: ["mediapipe/camera_utils.js", "mediapipe/drawing_utils.js", "mediapipe/hands.js"] },
+    { base: "https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/",
+      files: ["https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js",
+              "https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js",
+              "https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js"] },
+    { base: "https://unpkg.com/@mediapipe/hands@0.4.1675469240/",
+      files: ["https://unpkg.com/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js",
+              "https://unpkg.com/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js",
+              "https://unpkg.com/@mediapipe/hands@0.4.1675469240/hands.js"] }
+  ];
+  for (const set of sets) {
+    try {
+      for (const f of set.files) await loadScriptOnce(f);
+      if (typeof Hands !== "undefined" && typeof Camera !== "undefined" &&
+          typeof drawConnectors !== "undefined") {
+        mpBase = set.base;
+        return mpBase;
+      }
+    } catch (e) { /* 试下一组 */ }
+  }
+  throw new Error("手势识别库加载失败，请检查网络后重试");
+}
 camBtn.addEventListener("click", async () => {
   if (camRunning) {
     if (camHelper) camHelper.stop();
@@ -1277,10 +1334,12 @@ camBtn.addEventListener("click", async () => {
     return;
   }
 
-  camBtn.textContent = "加载中...";
+  camBtn.textContent = "加载手势库...";
   try {
+    const base = await loadMediaPipe();
+    camBtn.textContent = "启动摄像头...";
     const hands = new Hands({
-      locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+      locateFile: (f) => base + f
     });
     hands.setOptions({
       maxNumHands: 1,
@@ -1302,7 +1361,11 @@ camBtn.addEventListener("click", async () => {
     camBtn.textContent = "关闭手势";
     camRunning = true;
   } catch (err) {
-    alert("无法启动摄像头，请确认权限或使用 HTTPS / localhost：" + err.message);
+    if (err && err.message && err.message.includes("手势识别库")) {
+      alert(err.message);
+    } else {
+      alert("无法启动摄像头，请确认已允许摄像头权限：" + (err && err.message ? err.message : err));
+    }
     camBtn.textContent = "开启手势";
   }
 });
@@ -1503,7 +1566,7 @@ function exportShareHtml() {
     }
   };
   const clone = document.documentElement.cloneNode(true);
-  clone.querySelectorAll("#embedded-config").forEach(n => n.remove());
+  clone.querySelectorAll("#embedded-config, #embedded-early").forEach(n => n.remove());
   // 清掉导出瞬间的临时界面状态，朋友打开时是干净的初始画面
   for (const sel of ["#music-panel", "#share-panel", "#cam-panel"]) {
     const el = clone.querySelector(sel);
@@ -1521,6 +1584,16 @@ function exportShareHtml() {
   if (audio) audio.removeAttribute("src");
   const cursor = clone.querySelector("#hand-cursor");
   if (cursor) cursor.style.display = "none";
+  const overlay = clone.querySelector("#loading-overlay");
+  if (overlay) { overlay.hidden = true; overlay.classList.remove("done"); }
+  clone.querySelector("body").classList.remove("view-mode");
+
+  const early = document.createElement("script");
+  early.id = "embedded-early";
+  early.textContent = "document.body.classList.add('view-mode');" +
+    "var o=document.getElementById('loading-overlay');if(o)o.hidden=false;";
+  const bodyEl = clone.querySelector("body");
+  bodyEl.insertBefore(early, bodyEl.firstChild);
 
   const script = document.createElement("script");
   script.id = "embedded-config";
@@ -1580,6 +1653,11 @@ async function applyEmbeddedConfig(cfg) {
     musicStatus.textContent = "♪ 点下方播放条开始播放";
   }
   updateShareSize();
+  const overlay = document.getElementById("loading-overlay");
+  if (overlay && !overlay.hidden) {
+    overlay.classList.add("done");
+    setTimeout(() => { overlay.hidden = true; }, 700);
+  }
 }
 
 function startPendingMusic() {
